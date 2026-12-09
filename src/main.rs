@@ -3,8 +3,20 @@
 #![forbid(unsafe_code)]
 
 mod backend;
+mod cli;
 mod config;
 mod host;
 mod provision;
 
-fn main() {}
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    match cli::run() {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from((code & 0xff) as u8),
+        Err(error) => {
+            eprintln!("coastnet: error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
