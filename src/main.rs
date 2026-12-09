@@ -5,5 +5,6 @@
 mod backend;
 mod config;
 mod host;
+mod provision;
 
 fn main() {}
