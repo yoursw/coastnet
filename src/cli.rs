@@ -464,6 +464,16 @@ fn cmd_doctor() -> Result<i32> {
         None => println!("[??] could not determine the current groups"),
     }
 
+    if has_root_idmap() {
+        println!("[ok] root has a subuid/subgid range for unprivileged containers");
+    } else {
+        println!("[!!] root has no subuid/subgid range; unprivileged containers cannot start");
+        println!(
+            "     sudo usermod --add-subuids 1000000-1000999999 --add-subgids 1000000-1000999999 root"
+        );
+        fatal = true;
+    }
+
     if fatal {
         bail!("host is not ready; fix the items above");
     }
@@ -563,4 +573,17 @@ fn current_groups() -> Option<String> {
         return None;
     }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// LXD runs as root and needs a subordinate ID range for the root account to
+/// start unprivileged containers.
+fn has_root_idmap() -> bool {
+    ["/etc/subuid", "/etc/subgid"]
+        .iter()
+        .all(|path| match fs::read_to_string(path) {
+            Ok(contents) => contents
+                .lines()
+                .any(|line| line.trim_start().starts_with("root:")),
+            Err(_) => false,
+        })
 }

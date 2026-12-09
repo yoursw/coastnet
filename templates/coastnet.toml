@@ -7,8 +7,9 @@ backend = "lxd"
 # Instance name. Defaults to coastnet-<directory>.
 name = "{{NAME}}"
 
-# Gentoo systemd image from the LXD image server.
-# image = "images:gentoo/current/amd64/systemd"
+# Gentoo systemd image from the free community image server. coastnet downloads
+# the Incus-format tarballs and imports them into LXD on first use.
+# image = "community:gentoo/current/amd64/systemd"
 
 # Opt in to nested Docker/Podman. This uses the "coastnet-nesting" LXD profile
 # (security.nesting + mknod/setxattr syscall interception).

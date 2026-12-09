@@ -6,6 +6,7 @@ mod backend;
 mod cli;
 mod config;
 mod host;
+mod image;
 mod provision;
 
 use std::process::ExitCode;

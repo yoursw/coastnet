@@ -48,6 +48,55 @@ impl Lxd {
             .context("failed to parse `lxc list --format json` output")?;
         Ok(instances)
     }
+
+    /// Turn a manifest image reference into something `lxc launch` accepts.
+    ///
+    /// Plain references (`images:...`, `local:...`, a fingerprint) pass through.
+    /// Community references are downloaded from the free image server and
+    /// imported into the local LXD image store first.
+    fn ensure_image(&self, reference: &str) -> Result<String> {
+        if !crate::image::is_community(reference) {
+            return Ok(reference.to_string());
+        }
+
+        let resolved = crate::image::resolve(reference, crate::image::COMMUNITY_SERVER)?;
+        let local = format!("local:{}", resolved.alias);
+
+        if self.image_exists(&resolved.alias)? {
+            return Ok(local);
+        }
+
+        let directory = crate::image::cache_dir().join(&resolved.alias);
+        let metadata = directory.join("incus.tar.xz");
+        let rootfs = directory.join("rootfs.tar.xz");
+
+        println!(
+            "coastnet: downloading {reference} (version {})",
+            resolved.version
+        );
+        crate::image::download(&resolved.metadata_url, &metadata, resolved.metadata_size)?;
+        crate::image::download(&resolved.rootfs_url, &rootfs, resolved.rootfs_size)?;
+
+        println!("coastnet: importing image as {}", resolved.alias);
+        let metadata = metadata.to_string_lossy().into_owned();
+        let rootfs = rootfs.to_string_lossy().into_owned();
+        self.run(&[
+            "image",
+            "import",
+            &metadata,
+            &rootfs,
+            "--alias",
+            &resolved.alias,
+        ])?;
+
+        Ok(local)
+    }
+
+    fn image_exists(&self, alias: &str) -> Result<bool> {
+        let reference = format!("local:{alias}");
+        let output = run_allow_failure(&self.binary, &to_args(&["image", "info", &reference]))?;
+        Ok(output.status.success())
+    }
 }
 
 impl Default for Lxd {
@@ -118,7 +167,8 @@ impl Backend for Lxd {
             self.ensure_nesting_profile()?;
         }
 
-        let mut args = to_args(&["launch", &spec.image, &spec.name]);
+        let image = self.ensure_image(&spec.image)?;
+        let mut args = to_args(&["launch", &image, &spec.name]);
 
         if spec.nesting {
             args.extend(to_args(&[

@@ -9,7 +9,8 @@ uses a backend trait so other runtimes can be added later.
 
 ## What it does
 
-- Pulls a stock **Gentoo systemd** image from the LXD image server.
+- Pulls a stock **Gentoo systemd** image from the free community image server
+  (`images.linuxcontainers.org`) and imports it into LXD on first use.
 - Creates an unprivileged LXD instance named after your project.
 - Mounts your project directory at `/workspace` (idmapped `shift=true` mount).
 - Creates a dev user and runs your provisioning steps as root.
@@ -25,6 +26,7 @@ through the `lxc` CLI. This project itself is licensed
 
 - Linux with LXD 6.x (Arch/CachyOS package: `lxd`)
 - An unprivileged user in the `lxd` group
+- A subordinate ID range for `root` (`/etc/subuid`, `/etc/subgid`)
 - The `lxc` client on `PATH`
 - Rust 1.85+ to build
 
@@ -51,11 +53,15 @@ Then initialize and join the group (systemd hosts):
 sudo systemctl enable --now lxd.socket
 sudo lxd init --auto
 sudo usermod -aG lxd "$USER"
+# LXD runs as root and needs a subordinate ID range to start unprivileged
+# containers; Arch does not add one automatically.
+sudo usermod --add-subuids 1000000-1000999999 --add-subgids 1000000-1000999999 root
 newgrp lxd
 ```
 
 `lxd init --auto` creates the default storage pool and the `lxdbr0` network.
-Verify with `lxc info`.
+Verify with `lxc info`. `coastnet doctor` checks all of the above, including the
+`root` subuid/subgid range.
 
 > Anyone in the `lxd` group is effectively root on the host. Treat membership
 > accordingly.
@@ -129,7 +135,7 @@ any table (`[limits]`, `[user]`, `[[mounts]]`) because of TOML scoping.
 ```toml
 backend = "lxd"
 name = "coastnet-my-project"
-# image = "images:gentoo/current/amd64/systemd"
+# image = "community:gentoo/current/amd64/systemd"
 nesting = false
 mount_project = true
 
@@ -159,12 +165,26 @@ readonly = false
 Notes:
 
 - `name` defaults to `coastnet-<directory>`.
-- `image` defaults to the Gentoo systemd image for the host architecture.
+- `image` defaults to the Gentoo systemd image for the host architecture, using
+  the `community:` scheme (see below).
 - When `mounts` is omitted, the project directory is mounted at `/workspace`.
   Set `mount_project = false` to disable that default.
 - `provision` commands run as root, in order, only after a new container is
   created (or with `up --provision`).
 - Relative mount sources are resolved against the manifest directory.
+
+### Images
+
+`community:<os>/<release>/<arch>/<variant>` (or `community:<os>/<release>/<variant>`)
+resolves against the free community image server. That server publishes
+**Incus-format** tarballs, which LXD cannot launch directly, so `coastnet`
+downloads `incus.tar.xz` + `root.tar.xz`, imports them with
+`lxc image import`, and launches from the resulting local alias. Downloads are
+cached under `$XDG_CACHE_HOME/coastnet/images` (or `~/.cache/coastnet/images`).
+The import happens once per image version; later runs reuse the local alias.
+
+Any other value is passed straight to `lxc launch`, so `local:<alias>`,
+`images:...`, or a fingerprint still work.
 
 ## Nested Docker / Podman / devbox
 
@@ -225,6 +245,7 @@ src/
   cli.rs           clap commands
   config.rs        coastnet.toml parsing, name/path resolution
   host.rs          /etc/os-release detection + install hints
+  image.rs         community image resolution + download
   provision.rs     user creation and provisioning steps
   backend/
     mod.rs         Backend trait + process helpers

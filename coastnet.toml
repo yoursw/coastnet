@@ -4,6 +4,11 @@
 backend = "lxd"
 name = "coastnet-dev"
 
+# Gentoo systemd image from the free community image server
+# (images.linuxcontainers.org). It is published in Incus format, so coastnet
+# downloads and imports it into LXD on first use.
+image = "community:gentoo/current/amd64/systemd"
+
 # Docker needs nesting plus the mknod/setxattr syscall intercepts.
 nesting = true
 

@@ -208,12 +208,12 @@ pub fn default_name_for_dir(directory: &str) -> String {
 }
 
 pub fn default_image() -> String {
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        other => other,
-    };
-    format!("images:gentoo/current/{arch}/systemd")
+    // The free community image server only serves Incus-format tarballs, so the
+    // LXD backend imports them locally through the `community:` bridge.
+    format!(
+        "community:gentoo/current/{}/systemd",
+        crate::image::host_arch()
+    )
 }
 
 fn default_backend() -> String {
