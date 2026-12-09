@@ -26,8 +26,8 @@ through the `lxc` CLI. This project itself is licensed
 
 - Linux with LXD 6.x (Arch/CachyOS package: `lxd`)
 - An unprivileged user in the `lxd` group
-- A subordinate ID range for `root` (`/etc/subuid`, `/etc/subgid`); `coastnet up`
-  adds it automatically with a one-time `sudo` prompt
+- A subordinate ID range for `root` (`/etc/subuid`, `/etc/subgid`); `coastnet setup`
+  (or `coastnet up`) adds it with a single `sudo` prompt
 - The `lxc` client on `PATH`
 - Rust 1.85+ to build
 
@@ -60,14 +60,18 @@ newgrp lxd
 `lxd init --auto` creates the default storage pool and the `lxdbr0` network.
 Verify with `lxc info`. `coastnet doctor` checks all of the above.
 
-LXD runs as root, and LXC refuses to map IDs directly while `newuidmap` is
-installed, so an unprivileged container needs a `root` range in `/etc/subuid`
-and `/etc/subgid`. `coastnet up` adds it for you with a single `sudo` prompt; you
-never edit those files by hand. To do it ahead of time:
+LXD runs as root, and LXC hands ID mapping to the setuid `newuidmap` helper
+whenever it is installed, so an unprivileged container needs a `root` range in
+`/etc/subuid` and `/etc/subgid`. `coastnet setup` (and `coastnet up`) add a
+65,536-ID range for `root` with a single `sudo` prompt; you never edit those
+files by hand. Remove exactly that range again with:
 
 ```bash
-sudo usermod --add-subuids 1000000-1000999999 --add-subgids 1000000-1000999999 root
+coastnet teardown
 ```
+
+`teardown` only undoes host-level changes; containers and imported images are
+left in place (use `coastnet destroy` for containers).
 
 > Anyone in the `lxd` group is effectively root on the host. Treat membership
 > accordingly.
@@ -108,6 +112,14 @@ coastnet shell
 ```
 
 Inside the container you are the `dev` user at `/workspace`.
+
+`coastnet up` performs the one-time host setup on first run. To run it
+explicitly, or to undo it:
+
+```bash
+coastnet setup     # add root's /etc/subuid + /etc/subgid range
+coastnet teardown  # remove exactly that range again
+```
 
 Run one-off commands from the host:
 

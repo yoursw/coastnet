@@ -40,6 +40,12 @@ pub enum Command {
         force: bool,
     },
 
+    /// Prepare the host for unprivileged containers (subuid/subgid range).
+    Setup,
+
+    /// Remove the system-level changes made by `coastnet setup`.
+    Teardown,
+
     /// Create, start, and provision the development container.
     Up {
         /// Override the instance name from the manifest.
@@ -143,6 +149,8 @@ pub fn run() -> Result<i32> {
 
     match cli.command {
         Command::Init { force } => cmd_init(&cli.config, force),
+        Command::Setup => cmd_setup(),
+        Command::Teardown => cmd_teardown(),
         Command::Up {
             name,
             nesting,
@@ -199,6 +207,22 @@ fn cmd_init(path: &Path, force: bool) -> Result<i32> {
 
     println!("wrote {}", path.display());
     println!("next: edit the file, then run `coastnet up`");
+    Ok(0)
+}
+
+/// One-time host setup that needs root: give the LXD daemon (running as root) a
+/// subordinate ID range, so it can start unprivileged containers.
+fn cmd_setup() -> Result<i32> {
+    ensure_root_idmap()?;
+    println!("coastnet: host is ready for unprivileged containers");
+    Ok(0)
+}
+
+/// Undo the system-level changes: remove the subordinate ID range that `setup`
+/// added to the `root` account. Containers, images, and the LXD profile are left
+/// alone; use `coastnet destroy` for containers.
+fn cmd_teardown() -> Result<i32> {
+    remove_root_idmap()?;
     Ok(0)
 }
 
@@ -470,9 +494,9 @@ fn cmd_doctor() -> Result<i32> {
         println!("[ok] root has a subuid/subgid range for unprivileged containers");
     } else {
         println!("[!!] root has no subuid/subgid range; unprivileged containers cannot start");
-        println!("     run `coastnet up` to add it automatically, or:");
+        println!("     run `coastnet setup` (or `coastnet up`) to add it automatically, or:");
         println!(
-            "     sudo usermod --add-subuids 1000000-1000999999 --add-subgids 1000000-1000999999 root"
+            "     sudo usermod --add-subuids 1000000-1065535 --add-subgids 1000000-1065535 root"
         );
         fatal = true;
     }
@@ -581,20 +605,32 @@ fn current_groups() -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// The subordinate ID range `setup` adds to root: 65,536 IDs starting at
+/// 1,000,000, clear of typical login users and well within the 32-bit UID
+/// space. One POSIX range is enough for a development container.
+const IDMAP_FIRST: u32 = 1_000_000;
+const IDMAP_COUNT: u32 = 65_536;
+
+fn idmap_range() -> String {
+    format!("{}-{}", IDMAP_FIRST, IDMAP_FIRST + IDMAP_COUNT - 1)
+}
+
 /// Ensure the LXD daemon (running as root) has a subordinate ID range.
 ///
-/// LXC refuses to map IDs directly while `newuidmap`/`newgidmap` are installed,
-/// so an unprivileged container needs a `root` entry in `/etc/subuid` and
-/// `/etc/subgid`. Rather than making the user edit those files, add the range
-/// with a single interactive `sudo` prompt. The range matches LXD's default
-/// 1e9-wide map.
+/// LXD runs as root, and LXC hands the UID/GID map to `newuidmap`/`newgidmap`
+/// whenever those setuid helpers are installed. Those helpers accept a range
+/// only if the calling account owns it in `/etc/subuid` and `/etc/subgid` —
+/// root is not exempted. Rather than making the user edit those files, add a
+/// distinct 65,536-wide range to the `root` account with a single interactive
+/// `sudo` prompt. The containers themselves remain unprivileged; this range is
+/// only the host-side ID pool their user namespace maps onto.
 fn ensure_root_idmap() -> Result<()> {
     if has_root_idmap() {
         return Ok(());
     }
 
-    const RANGE: &str = "1000000-1000999999";
-    let command = format!("sudo usermod --add-subuids {RANGE} --add-subgids {RANGE} root");
+    let range = idmap_range();
+    let command = format!("sudo usermod --add-subuids {range} --add-subgids {range} root");
 
     if !io::stdin().is_terminal() {
         bail!(
@@ -604,17 +640,17 @@ fn ensure_root_idmap() -> Result<()> {
     }
 
     eprintln!(
-        "coastnet: root needs a subordinate ID range for unprivileged containers.\n\
-         coastnet will add it now (one-time):\n  {command}"
+        "coastnet: adding a subordinate ID range for root (writes /etc/subuid and /etc/subgid).\n\
+         one-time setup:\n  {command}"
     );
 
     let status = ProcessCommand::new("sudo")
         .args([
             "usermod",
             "--add-subuids",
-            RANGE,
+            range.as_str(),
             "--add-subgids",
-            RANGE,
+            range.as_str(),
             "root",
         ])
         .status()
@@ -639,4 +675,62 @@ fn has_root_idmap() -> bool {
                 .any(|line| line.trim_start().starts_with("root:")),
             Err(_) => false,
         })
+}
+
+/// Whether root has exactly the range `setup` installs (not some other range a
+/// different tool may have assigned), so teardown removes only our own change.
+fn root_has_installed_idmap() -> bool {
+    ["/etc/subuid", "/etc/subgid"]
+        .iter()
+        .all(|path| match fs::read_to_string(path) {
+            Ok(contents) => contents.lines().any(|line| {
+                let mut fields = line.trim().split(':');
+                fields.next() == Some("root")
+                    && fields.next().and_then(|v| v.parse::<u32>().ok()) == Some(IDMAP_FIRST)
+                    && fields.next().and_then(|v| v.parse::<u32>().ok()) == Some(IDMAP_COUNT)
+            }),
+            Err(_) => false,
+        })
+}
+
+/// Remove the subordinate ID range that `setup` added to the `root` account.
+fn remove_root_idmap() -> Result<()> {
+    if !root_has_installed_idmap() {
+        println!("coastnet: no coastnet subuid/subgid range on root; nothing to remove");
+        return Ok(());
+    }
+
+    let range = idmap_range();
+    let command = format!("sudo usermod --del-subuids {range} --del-subgids {range} root");
+
+    if !io::stdin().is_terminal() {
+        bail!("run this once to remove the range:\n  {command}");
+    }
+
+    eprintln!(
+        "coastnet: removing root's subordinate ID range (edits /etc/subuid and /etc/subgid).\n  {command}"
+    );
+
+    let status = ProcessCommand::new("sudo")
+        .args([
+            "usermod",
+            "--del-subuids",
+            range.as_str(),
+            "--del-subgids",
+            range.as_str(),
+            "root",
+        ])
+        .status()
+        .context("failed to run `sudo usermod`")?;
+
+    if !status.success() {
+        bail!("could not remove the subordinate ID range; run manually:\n  {command}");
+    }
+    if root_has_installed_idmap() {
+        bail!("the subordinate ID range is still present after removal");
+    }
+
+    println!("coastnet: removed subuid/subgid range for root");
+    println!("coastnet: containers and imported images were left in place");
+    Ok(())
 }
