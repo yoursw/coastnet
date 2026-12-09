@@ -1,0 +1,32 @@
+# coastnet.toml
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+backend = "lxd"
+name = "coastnet-dev"
+
+# Docker needs nesting plus the mknod/setxattr syscall intercepts.
+nesting = true
+
+# Mount this project at /workspace. devenv.nix lives here, so `devenv shell`
+# works from inside the container.
+mount_project = true
+
+# Provisioning runs as root, in order, only on first creation.
+# It installs a multi-user Nix and devenv for the `dev` user.
+provision = [
+  'emerge-webrsync',
+  'emerge --quiet net-misc/curl app-arch/xz-utils app-shells/bash',
+  'curl -fsSL -o /tmp/nix-install.sh https://nixos.org/nix/install',
+  'sh /tmp/nix-install.sh --daemon --yes',
+  'printf "%s\n" "experimental-features = nix-command flakes" "sandbox = false" >> /etc/nix/nix.conf',
+  'su -l dev -c "nix profile install --accept-flake-config tarball+https://install.devenv.sh/latest"',
+]
+
+[limits]
+cpu = 4
+memory = "8GiB"
+
+[user]
+name = "dev"
+shell = "/bin/bash"
+groups = ["wheel", "users"]

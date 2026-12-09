@@ -1,0 +1,43 @@
+# coastnet.toml
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Backend to use. Only "lxd" is implemented today.
+backend = "lxd"
+
+# Instance name. Defaults to coastnet-<directory>.
+name = "{{NAME}}"
+
+# Gentoo systemd image from the LXD image server.
+# image = "images:gentoo/current/amd64/systemd"
+
+# Opt in to nested Docker/Podman. This uses the "coastnet-nesting" LXD profile
+# (security.nesting + mknod/setxattr syscall interception).
+nesting = false
+
+# Mount the project directory at /workspace when no [[mounts]] are defined.
+mount_project = true
+
+# Commands run as root inside the container, in order, after creation.
+# Gentoo provisioning examples:
+provision = [
+  # "emerge-webrsync",
+  # "emerge --quiet app-admin/sudo dev-vcs/git",
+  # "echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/wheel",
+  # "chmod 440 /etc/sudoers.d/wheel",
+]
+
+[limits]
+# cpu = 4
+# memory = "8GiB"
+
+[user]
+name = "dev"
+# shell = "/bin/bash"
+# groups = ["wheel", "users"]
+
+# Extra host paths. Relative sources are resolved against this file.
+# [[mounts]]
+# source = "../shared"
+# path = "/shared"
+# shift = true
+# readonly = false
