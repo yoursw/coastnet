@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 
@@ -213,6 +213,7 @@ fn cmd_up(
     let config = Config::load(config_path)?;
     let backend = backend_for(&config)?;
     backend.check()?;
+    ensure_root_idmap()?;
 
     let name = resolved_name(&config, name);
     let nesting = nesting || config.manifest.nesting;
@@ -318,6 +319,7 @@ fn cmd_start(config_path: &Path, name: Option<String>) -> Result<i32> {
         }
     }
 
+    ensure_root_idmap()?;
     backend.start(&name)?;
     println!("coastnet: started {name}");
     Ok(0)
@@ -468,6 +470,7 @@ fn cmd_doctor() -> Result<i32> {
         println!("[ok] root has a subuid/subgid range for unprivileged containers");
     } else {
         println!("[!!] root has no subuid/subgid range; unprivileged containers cannot start");
+        println!("     run `coastnet up` to add it automatically, or:");
         println!(
             "     sudo usermod --add-subuids 1000000-1000999999 --add-subgids 1000000-1000999999 root"
         );
@@ -529,7 +532,10 @@ fn ensure_running(backend: &dyn Backend, name: &str) -> Result<()> {
     }
 
     match backend.status(name)? {
-        Some(info) if info.status != "Running" => backend.start(name)?,
+        Some(info) if info.status != "Running" => {
+            ensure_root_idmap()?;
+            backend.start(name)?;
+        }
         Some(_) => {}
         None => bail!("container `{name}` could not be inspected"),
     }
@@ -573,6 +579,53 @@ fn current_groups() -> Option<String> {
         return None;
     }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Ensure the LXD daemon (running as root) has a subordinate ID range.
+///
+/// LXC refuses to map IDs directly while `newuidmap`/`newgidmap` are installed,
+/// so an unprivileged container needs a `root` entry in `/etc/subuid` and
+/// `/etc/subgid`. Rather than making the user edit those files, add the range
+/// with a single interactive `sudo` prompt. The range matches LXD's default
+/// 1e9-wide map.
+fn ensure_root_idmap() -> Result<()> {
+    if has_root_idmap() {
+        return Ok(());
+    }
+
+    const RANGE: &str = "1000000-1000999999";
+    let command = format!("sudo usermod --add-subuids {RANGE} --add-subgids {RANGE} root");
+
+    if !io::stdin().is_terminal() {
+        bail!(
+            "root has no subuid/subgid range; unprivileged containers cannot start.\n\
+             run this once, then retry:\n  {command}"
+        );
+    }
+
+    eprintln!(
+        "coastnet: root needs a subordinate ID range for unprivileged containers.\n\
+         coastnet will add it now (one-time):\n  {command}"
+    );
+
+    let status = ProcessCommand::new("sudo")
+        .args([
+            "usermod",
+            "--add-subuids",
+            RANGE,
+            "--add-subgids",
+            RANGE,
+            "root",
+        ])
+        .status()
+        .context("failed to run `sudo usermod`")?;
+
+    if !status.success() || !has_root_idmap() {
+        bail!("could not add a subordinate ID range for root; run manually:\n  {command}");
+    }
+
+    println!("coastnet: added subuid/subgid range for root");
+    Ok(())
 }
 
 /// LXD runs as root and needs a subordinate ID range for the root account to

@@ -26,7 +26,8 @@ through the `lxc` CLI. This project itself is licensed
 
 - Linux with LXD 6.x (Arch/CachyOS package: `lxd`)
 - An unprivileged user in the `lxd` group
-- A subordinate ID range for `root` (`/etc/subuid`, `/etc/subgid`)
+- A subordinate ID range for `root` (`/etc/subuid`, `/etc/subgid`); `coastnet up`
+  adds it automatically with a one-time `sudo` prompt
 - The `lxc` client on `PATH`
 - Rust 1.85+ to build
 
@@ -53,15 +54,20 @@ Then initialize and join the group (systemd hosts):
 sudo systemctl enable --now lxd.socket
 sudo lxd init --auto
 sudo usermod -aG lxd "$USER"
-# LXD runs as root and needs a subordinate ID range to start unprivileged
-# containers; Arch does not add one automatically.
-sudo usermod --add-subuids 1000000-1000999999 --add-subgids 1000000-1000999999 root
 newgrp lxd
 ```
 
 `lxd init --auto` creates the default storage pool and the `lxdbr0` network.
-Verify with `lxc info`. `coastnet doctor` checks all of the above, including the
-`root` subuid/subgid range.
+Verify with `lxc info`. `coastnet doctor` checks all of the above.
+
+LXD runs as root, and LXC refuses to map IDs directly while `newuidmap` is
+installed, so an unprivileged container needs a `root` range in `/etc/subuid`
+and `/etc/subgid`. `coastnet up` adds it for you with a single `sudo` prompt; you
+never edit those files by hand. To do it ahead of time:
+
+```bash
+sudo usermod --add-subuids 1000000-1000999999 --add-subgids 1000000-1000999999 root
+```
 
 > Anyone in the `lxd` group is effectively root on the host. Treat membership
 > accordingly.
